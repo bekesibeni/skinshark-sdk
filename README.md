@@ -42,6 +42,7 @@ manages sub-users + sees aggregate state; sub-users do the actual buying.
 sdk.account.get()                // GET /merchant
 sdk.users.list({ status: 'active' })
 sdk.users.fund('u-1', { amount: '50.00' })
+sdk.users.defund('u-1', { amount: '20.00' })
 sdk.trades.list({ status: 'completed' })
 
 // Actor-context — runs as merchant by default
@@ -359,6 +360,15 @@ const tx2 = await sdk.users.fund('user-42', { amount: '50.00' }, {
 if (tx2.idempotent) {
   // Replay of a previous successful call with the same key.
 }
+```
+
+Take money back from a sub-user (the reverse of `fund`). It works on a
+suspended sub-user too, so you can freeze one and then empty its wallet; money
+held in its open buys is never touched.
+
+```ts
+await sdk.users.suspend('user-42');
+const back = await sdk.users.defund('user-42', { amount: '50.00' });
 ```
 
 ## Deposits

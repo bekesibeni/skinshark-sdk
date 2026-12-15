@@ -105,7 +105,7 @@ info:
 
     ## Idempotency
 
-    `POST /merchant/users/{id}/fund` requires an `Idempotency-Key` header. Replays
+    `POST /merchant/users/{id}/fund` and `/defund` require an `Idempotency-Key` header. Replays
     with the same key return `idempotent: true` alongside the original
     transaction id, so retries are safe.
 
@@ -2242,6 +2242,51 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
+  /merchant/users/{id}/defund:
+    post:
+      operationId: defundSubUser
+      tags: [Users]
+      summary: Take funds back from a sub-user wallet
+      description: |
+        **Auth context:** merchant only. **Rate limit: 100 / 5min.**
+
+        The reverse of `/fund`: moves `amount` from the sub-user's spot wallet back
+        to your spot wallet. Works on an active or a suspended sub-user, so you can
+        suspend a sub-user and then take its balance back. Takes at most what the
+        sub-user has available; money held in its open buys is never touched.
+
+        Requires `Idempotency-Key`. Replay returns the original transaction id
+        with `idempotent: true`. Keys are scoped apart from `/fund`'s, so a key
+        already used to fund is a new transfer here.
+
+        Common error keys:
+        - `INSUFFICIENT_BALANCE` (1500): more than the sub-user has available
+        - `IDEMPOTENCY_KEY_REQUIRED` (1511)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FundBody' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/FundResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
   # ─────────────────────────────────────────────────────────────────────
   # MERCHANT WALLET
   # ─────────────────────────────────────────────────────────────────────
@@ -3112,6 +3157,17 @@ paths:
         - name: sort
           in: query
           schema: { type: string, enum: [relevance, nameAsc, nameDesc, priceAsc, priceDesc], default: relevance }
+        - name: profile
+          in: query
+          description: |
+            A named order for the default grid, used only with no `q` and
+            `sort=relevance`; filters narrow it as they narrow the default order.
+            A missing or unknown profile returns the default order, never an error.
+            `bestDeals`: entries from $5 (fee included) with 3+ listings, among the
+            10,000 best sellers, priced at 50–97% of a reference market's lowest ask,
+            with that ask below Steam's price, come first, deepest discount first, then
+            the default order. `bestDeals20`: the same from $20.
+          schema: { type: string, examples: [bestDeals, bestDeals20] }
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:

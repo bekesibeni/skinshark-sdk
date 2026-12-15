@@ -59,6 +59,28 @@ export class UsersModule {
     );
   }
 
+  /**
+   * Take funds back from a sub-user's spot wallet into the merchant spot wallet (the reverse of
+   * `fund`). Works on a suspended sub-user too; never touches money held in its open buys.
+   * If `opts.idempotencyKey` is omitted, a fresh UUID is generated. Keys are scoped apart from
+   * `fund`'s, so a key already used to fund is a new transfer here.
+   */
+  defund(
+    id: SubUserRef,
+    body: FundBody,
+    opts?: RequestOptions,
+  ): Promise<FundResponse> {
+    const finalOpts: RequestOptions = {
+      ...(opts ?? {}),
+      idempotencyKey: opts?.idempotencyKey ?? newIdempotencyKey(),
+    };
+    return this.http.request<FundResponse>(
+      'POST',
+      `merchant/users/${encodeURIComponent(id)}/defund`,
+      { body, opts: finalOpts },
+    );
+  }
+
   wallet(id: SubUserRef, opts?: RequestOptions): Promise<MerchantWallet> {
     return this.http.request<MerchantWallet>('GET', `merchant/users/${encodeURIComponent(id)}/wallet`, { opts });
   }

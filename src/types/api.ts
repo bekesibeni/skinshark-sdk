@@ -32,6 +32,8 @@ export type CryptoNativeToken = CryptoStableToken | 'NATIVE';
 export type DopplerPhase = 'Phase 1' | 'Phase 2' | 'Phase 3' | 'Phase 4' | 'Ruby' | 'Sapphire' | 'Black Pearl' | 'Emerald';
 export type ItemCategory = 'Normal' | 'StatTrak' | 'Souvenir';
 export type SearchSort = 'relevance' | 'nameAsc' | 'nameDesc' | 'priceAsc' | 'priceDesc';
+/** Named storefront orders. Any string is accepted, so a newer profile needs no SDK release. */
+export type StorefrontProfile = 'bestDeals' | 'bestDeals20' | (string & {});
 export type DeliveryMode = 'standard' | 'instant';
 
 // ── Merchant profile / fees / stats ──────────────────────────────────
@@ -1050,6 +1052,11 @@ export interface SearchQuery {
   priceMin?: number;
   priceMax?: number;
   sort?: SearchSort;
+  /**
+   * A named order for the default grid (no `q`, `sort` relevance), e.g. `bestDeals` or
+   * `bestDeals20`. A missing or unknown profile returns the default order, never an error.
+   */
+  profile?: StorefrontProfile;
   page?: number;
   limit?: number;
 }
