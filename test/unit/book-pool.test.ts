@@ -42,7 +42,14 @@ class FakeRedis {
       case 'HGET':
         return hashes.get(a[0] as string)?.get(a[1] as string) ?? null;
       case 'HGETALL':
+        if (a[0] === KEYS.items) throw new Error('HGETALL of every item');
         return [...(hashes.get(a[0] as string) ?? new Map())].flat();
+      case 'HSCAN': {
+        const all = [...(hashes.get(a[0] as string) ?? new Map())];
+        const at = Number(a[1]);
+        const next = at + 1 < all.length ? String(at + 1) : '0';
+        return [next, (all[at] ?? []).flat()];
+      }
       case 'XREVRANGE':
         return stream.slice(-1).map(([id, f]) => [id, f]);
       case 'XINFO':
@@ -158,6 +165,26 @@ describe('market.syncPool', () => {
     event('item.remove', L1);
     await vi.waitFor(() => expect(pool?.listings.has(L1)).toBe(false));
     expect(removed).toEqual([L1]);
+  });
+
+  it('pages the items hash with HSCAN and loads every item on every page', async () => {
+    seed();
+    const other = 'b4e10d2e6f8c3579';
+    const l3 = '0193f2a0-0000-8000-8000-000000000003';
+    hset(
+      KEYS.items,
+      other,
+      JSON.stringify({ itemId: other, phase: null, name: 'M4A4 | Howl', marketHashName: 'M4A4 | Howl' }),
+    );
+    hset(KEYS.rows + other, l3, JSON.stringify({ id: l3, delivery: 'standard' }));
+    hset(KEYS.prices + other, l3, '900.00');
+    access();
+    const sdk = new Skinshark({ apiKey: API_KEY, retries: false });
+    pool = sdk.market.syncPool({}, { Redis, blockMs: 5 });
+    await pool.ready;
+
+    expect(pool.listings.get(L1)?.price).toBe('12.10');
+    expect(pool.listings.get(l3)).toMatchObject({ itemKey: other, name: 'M4A4 | Howl', price: '900.00' });
   });
 
   it('stops for good when the account has no market data', async () => {

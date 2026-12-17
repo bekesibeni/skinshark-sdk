@@ -107,6 +107,7 @@ interface StoredRow {
 const READY_POLL_MS = 2_000;
 const CHECK_MS = 10_000;
 const ITEM_BATCH = 200;
+const SCAN_COUNT = 1_000;
 
 /**
  * GET /market/pool: the caller's read-only login to the pool Redis. Rotating it needs a dashboard
@@ -213,7 +214,13 @@ export function syncPool(http: HttpClient, handlers: SyncPoolHandlers, opts: Syn
     const state = new Map(pairs(await c.call('HGETALL', keys.state)));
     const updatedAt = stamp(state.get('t') ?? '');
     const nextItems = new Map<string, StoredItem>();
-    for (const [k, v] of pairs(await c.call('HGETALL', keys.items))) nextItems.set(k, JSON.parse(v) as StoredItem);
+    // Paged: one HGETALL of every item holds the pool Redis for over 100 ms.
+    let cursor = '0';
+    do {
+      const [next, page] = (await c.call('HSCAN', keys.items, cursor, 'COUNT', SCAN_COUNT)) as [unknown, unknown];
+      cursor = String(next);
+      for (const [k, v] of pairs(page)) nextItems.set(k, JSON.parse(v) as StoredItem);
+    } while (cursor !== '0');
     const next = new Map<string, PoolListing>();
     const all = [...nextItems];
     for (let i = 0; i < all.length; i += ITEM_BATCH) {
