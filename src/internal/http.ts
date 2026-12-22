@@ -1,3 +1,5 @@
+import { Agent as HttpAgent } from 'node:http';
+import { type AgentOptions, Agent as HttpsAgent } from 'node:https';
 import got, {
   HTTPError,
   RequestError,
@@ -22,6 +24,8 @@ export interface SkinsharkClientOptions {
   timeoutMs?: number;
   retries?: false | { max?: number; baseDelayMs?: number };
   debug?: boolean | DebugHook;
+  /** Extra options for the connection pool, such as `lookup`, `ca` or `maxSockets`. */
+  agent?: AgentOptions;
 }
 
 export type DebugEvent =
@@ -74,6 +78,10 @@ export interface InternalRequestInit {
 }
 
 const REDACTED = '<redacted>';
+// Node's default agent drops an idle socket after 5 s, so a call after a quiet spell paid a new TLS
+// handshake. Kept under the 400 s the edge holds an idle connection; fifo keeps several warm.
+const KEEP_ALIVE = { keepAlive: true, maxFreeSockets: 8, scheduling: 'fifo', timeout: 300_000 } as const;
+
 // got accepts undefined to clear an inherited delay; its types only admit a number.
 const NO_TIMEOUT = { request: undefined } as unknown as { request: number };
 // Replaced at build time by tsdown/vitest `define`. Stays in sync with package.json automatically.
@@ -212,10 +220,12 @@ export class HttpClient {
       return Math.max(1, Math.min(exp + jitter, computedValue));
     };
 
+    const agentOptions = { ...KEEP_ALIVE, ...opts.agent };
     this.client = got.extend({
       prefixUrl: baseUrl,
       responseType: 'json',
       throwHttpErrors: true,
+      agent: { http: new HttpAgent(agentOptions), https: new HttpsAgent(agentOptions) },
       // 0 disables the timeout.
       timeout: timeoutMs > 0 ? { request: timeoutMs } : NO_TIMEOUT,
       retry:

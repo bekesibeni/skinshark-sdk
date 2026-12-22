@@ -639,12 +639,11 @@ new Skinshark({
 
 ### Performance tuning (Node only)
 
-The SDK uses `got` under the hood. To tune connection pooling for high-throughput
-workloads, set a global undici dispatcher BEFORE constructing the client:
+Connections stay open between calls for up to 5 minutes. To change the pool, or to set your own
+`lookup` or `ca`, pass Node's `https.AgentOptions` as `agent`; they go on top of the defaults:
 
 ```ts
-import { Agent, setGlobalDispatcher } from 'undici';
-setGlobalDispatcher(new Agent({ keepAliveTimeout: 30_000, connections: 50 }));
+new Skinshark({ apiKey: '...', agent: { maxSockets: 50 } });
 ```
 
 ## Type-only imports
