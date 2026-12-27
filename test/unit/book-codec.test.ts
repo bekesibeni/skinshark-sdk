@@ -60,6 +60,14 @@ describe('ids', () => {
     expect(listingIdOf('plain-id')).toBe('plain-id');
     expect(itemIdOf('not-hex-item')).toBe('not-hex-item');
   });
+
+  it('gives each id its own text, whatever is decoded after it', () => {
+    const first = listingIdOf(hexBytes(LISTING));
+    const second = listingIdOf(new Uint8Array(16).fill(255));
+    expect(first).toBe(LISTING);
+    expect(second).toBe('ffffffff-ffff-ffff-ffff-ffffffffffff');
+    expect(listingIdOf(new Uint8Array([0, 10, 255]))).toBe('000aff');
+  });
 });
 
 describe('decodeBookFrame', () => {

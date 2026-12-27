@@ -17,6 +17,7 @@ import type {
 import type { ErrorKey } from '../types/errors.js';
 import {
   applyBookFrame,
+  applyPriceFrame,
   eachLine,
   parseExportLine,
   type BookFrame,
@@ -66,6 +67,17 @@ export interface SyncBookHandlers {
   onError?: (err: SkinsharkError | Error, fatal: boolean) => void;
 }
 
+export interface SyncPricesHandlers {
+  /** After every (re)load, once the stream resumes from it. `book.prices` is a new Map each time. */
+  onReady?: (book: SyncedPrices) => void;
+  /** After the frame was applied to `book.prices`. */
+  onFrame?: (frame: BookFrame, book: SyncedPrices) => void;
+  /** The stream voided the prices; a reload has started and frames pause until it lands. */
+  onResync?: (at: BookPosition) => void;
+  /** Export, download and stream failures. Only an entitlement refusal (401/403) is fatal. */
+  onError?: (err: SkinsharkError | Error, fatal: boolean) => void;
+}
+
 export interface SyncBookOptions
   extends Omit<BookStreamOptions, 'channels' | 'resume' | 'depth'>,
     Omit<LoadBookOptions, 'items'> {
@@ -85,6 +97,39 @@ export interface SyncedBook {
   readonly ready: Promise<void>;
   close(): void;
 }
+
+export interface SyncedPrices {
+  /** Listing id to its fee-inclusive price in integer USD cents. */
+  readonly prices: Map<string, number>;
+  /** The last frame applied, or the loaded build's position. Null before the first load. */
+  readonly position: BookPosition | null;
+  /** Settles after the first load: rejects only on a fatal error before it. */
+  readonly ready: Promise<void>;
+  close(): void;
+}
+
+/** What a followed book keeps of each listing. */
+interface Keeper<V> {
+  of(listing: BookListing): V;
+  apply(rows: Map<string, V>, frame: BookFrame): void;
+}
+
+interface Followed<V> {
+  readonly rows: Map<string, V>;
+  readonly position: BookPosition | null;
+  readonly ready: Promise<void>;
+  close(): void;
+}
+
+interface FollowHandlers {
+  onReady: () => void;
+  onFrame: (frame: BookFrame) => void;
+  onResync: (at: BookPosition) => void;
+  onError: (err: SkinsharkError | Error, fatal: boolean) => void;
+}
+
+const LISTINGS: Keeper<BookListing> = { of: (l) => l, apply: applyBookFrame };
+const PRICES: Keeper<number> = { of: (l) => l.priceCents, apply: applyPriceFrame };
 
 const DEFAULT_CONCURRENCY = 4;
 const DOWNLOAD_ATTEMPTS = 3;
@@ -168,24 +213,33 @@ async function eachLimit<T>(
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, list.length)) }, worker));
 }
 
-/**
- * Downloads an export's shards and checks each one's bytes, sha256 and row count. Resume the
- * stream from the returned `{ epoch, seq }`.
- */
-export async function loadBook(exp: BookExportResponse, opts: LoadBookOptions = {}): Promise<LoadedBook> {
+async function loadRows<V>(
+  exp: BookExportResponse,
+  opts: LoadBookOptions,
+  of: (listing: BookListing) => V,
+): Promise<Map<string, V>> {
   const f = opts.fetch ?? globalThis.fetch;
   const concurrency = opts.concurrency ?? DEFAULT_CONCURRENCY;
   const keep = opts.items ? new Set(opts.items) : null;
-  const listings = new Map<string, BookListing>();
+  const rows = new Map<string, V>();
 
   await eachLimit(exp.files, concurrency, async (link) => {
     const gz = await download(link, f, opts.signal);
     await eachShardLine(link, gz, (line) => {
       const l = parseExportLine(line);
-      if (!keep || keep.has(l.itemId)) listings.set(l.id, l);
+      if (!keep || keep.has(l.itemId)) rows.set(l.id, of(l));
     });
   });
 
+  return rows;
+}
+
+/**
+ * Downloads an export's shards and checks each one's bytes, sha256 and row count. Resume the
+ * stream from the returned `{ epoch, seq }`.
+ */
+export async function loadBook(exp: BookExportResponse, opts: LoadBookOptions = {}): Promise<LoadedBook> {
+  const listings = await loadRows(exp, opts, LISTINGS.of);
   return { epoch: exp.epoch, seq: exp.seq, level: exp.level, listings };
 }
 
@@ -220,16 +274,14 @@ export async function exportBook(
   return attachMeta(out, makeResponseMeta(env.requestId, res.status, res.headers));
 }
 
-/**
- * Keeps a copy of the partner book's pool: export, load, then the stream from the build's
- * position. A resync reloads (retrying `EXPORT_NOT_READY` while the new epoch's build lands) and
- * resumes from the new build.
- */
-export function syncBook(
+// Export, load, then the stream from the build's position. A resync reloads (retrying
+// EXPORT_NOT_READY while the new epoch's build lands) and resumes from the new build.
+function follow<V>(
   http: HttpClient,
-  handlers: SyncBookHandlers,
-  opts: SyncBookOptions = {},
-): SyncedBook {
+  keeper: Keeper<V>,
+  handlers: FollowHandlers,
+  opts: SyncBookOptions,
+): Followed<V> {
   const { channels = ['listings'], items, retry, concurrency, signal, fetch: f, ...rest } = opts;
   const baseDelay = retry?.baseDelayMs ?? 1_000;
   const maxDelay = retry?.maxDelayMs ?? 60_000;
@@ -239,7 +291,7 @@ export function syncBook(
   if (f !== undefined) loadOpts.fetch = f;
   if (items && items.length > 0) loadOpts.items = items;
 
-  let listings = new Map<string, BookListing>();
+  let rows = new Map<string, V>();
   let loadedAt: BookPosition | null = null;
   let stream: BookStream | null = null;
   let closed = false;
@@ -257,9 +309,9 @@ export function syncBook(
       }, ms);
     });
 
-  const synced: SyncedBook = {
-    get listings() {
-      return listings;
+  const followed: Followed<V> = {
+    get rows() {
+      return rows;
     },
     get position() {
       return stream?.position ?? loadedAt;
@@ -276,18 +328,18 @@ export function syncBook(
 
   const streamHandlers: BookStreamHandlers = {
     onFrame: (frame) => {
-      applyBookFrame(listings, frame);
-      handlers.onFrame?.(frame, synced);
+      keeper.apply(rows, frame);
+      handlers.onFrame(frame);
     },
     onResync: (at) => {
       stream?.close();
       stream = null;
-      handlers.onResync?.(at);
+      handlers.onResync(at);
       void load();
     },
     onError: (err, fatal) => {
-      handlers.onError?.(err, fatal);
-      if (fatal) synced.close();
+      handlers.onError(err, fatal);
+      if (fatal) followed.close();
     },
   };
 
@@ -298,14 +350,14 @@ export function syncBook(
       try {
         const exp = await exportBook(http);
         if (!exp) throw new Error('Book export answered 304 without a conditional request');
-        const loaded = await loadBook(exp, loadOpts);
+        const loaded = await loadRows(exp, loadOpts, keeper.of);
         if (closed || run !== loads) return;
-        listings = loaded.listings;
-        loadedAt = { epoch: loaded.epoch, seq: loaded.seq };
+        rows = loaded;
+        loadedAt = { epoch: exp.epoch, seq: exp.seq };
         const streamOpts: BookStreamOptions = { ...rest, channels, resume: loadedAt };
         if (items && items.length > 0) streamOpts.items = items;
         stream = openBookStream(http, streamHandlers, streamOpts);
-        handlers.onReady?.(synced);
+        handlers.onReady();
         resolve();
         return;
       } catch (err) {
@@ -315,7 +367,7 @@ export function syncBook(
           e instanceof SkinsharkError &&
           e.key !== 'SDK_NETWORK' &&
           (e.status === 401 || e.status === 403);
-        handlers.onError?.(e, fatal);
+        handlers.onError(e, fatal);
         if (fatal) {
           closed = true;
           reject(e);
@@ -327,5 +379,65 @@ export function syncBook(
   }
 
   void load();
+  return followed;
+}
+
+/** Keeps a copy of the partner book's pool, reloading it on every resync. */
+export function syncBook(
+  http: HttpClient,
+  handlers: SyncBookHandlers,
+  opts: SyncBookOptions = {},
+): SyncedBook {
+  const book = follow(
+    http,
+    LISTINGS,
+    {
+      onReady: () => handlers.onReady?.(synced),
+      onFrame: (frame) => handlers.onFrame?.(frame, synced),
+      onResync: (at) => handlers.onResync?.(at),
+      onError: (err, fatal) => handlers.onError?.(err, fatal),
+    },
+    opts,
+  );
+  const synced: SyncedBook = {
+    get listings() {
+      return book.rows;
+    },
+    get position() {
+      return book.position;
+    },
+    ready: book.ready,
+    close: () => book.close(),
+  };
+  return synced;
+}
+
+/** `syncBook`, keeping only each listing's price: a fraction of the memory. */
+export function syncPrices(
+  http: HttpClient,
+  handlers: SyncPricesHandlers,
+  opts: SyncBookOptions = {},
+): SyncedPrices {
+  const book = follow(
+    http,
+    PRICES,
+    {
+      onReady: () => handlers.onReady?.(synced),
+      onFrame: (frame) => handlers.onFrame?.(frame, synced),
+      onResync: (at) => handlers.onResync?.(at),
+      onError: (err, fatal) => handlers.onError?.(err, fatal),
+    },
+    opts,
+  );
+  const synced: SyncedPrices = {
+    get prices() {
+      return book.rows;
+    },
+    get position() {
+      return book.position;
+    },
+    ready: book.ready,
+    close: () => book.close(),
+  };
   return synced;
 }

@@ -104,7 +104,7 @@ sdk
 │   ├── quickBuy(body, externalId?, opts?)
 │   ├── watch(handlers, opts?) → { watch, unwatch, close }       live listing state (WebSocket)
 │   ├── removals(handlers, opts?) → { close }                   every removal, merchant only
-│   ├── export / loadExport / stream / syncExport               pool export + stream, merchant only
+│   ├── export / loadExport / stream / syncExport / syncPrices  pool export + stream, merchant only
 │   ├── pool / syncPool                                          the pool read live from Redis, merchant only
 │   ├── sell.{prices,inventory,create(items, externalId?, opts?)}  sell to a SkinShark bot
 │   └── trades.{list,get,cancelItem,cancel}                     actor's own trades
@@ -270,6 +270,16 @@ book.close();
 `syncExport` follows every listing by default (the `listings` firehose entitlement); pass
 `{ items: ['<16-hex item id>', …] }` to load and follow only those, and `channels: ['listings', 'prices']`
 to also get per-item tops on `onFrame`. `name` comes from the export, so a listing a frame added has none until the next load.
+
+When you only need prices, `syncPrices` takes the same options and handlers but keeps one number per
+listing instead of the whole row, which is a fraction of the memory:
+
+```ts
+const book = sdk.market.syncPrices({ onError: (e) => console.error(e) });
+await book.ready;
+const cents = book.prices.get(listingId); // fee-inclusive integer USD cents, undefined when not listed
+book.close();
+```
 
 The parts are usable on their own:
 

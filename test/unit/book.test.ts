@@ -342,6 +342,69 @@ describe('market.stream', () => {
   });
 });
 
+describe('market.syncPrices', () => {
+  it('holds the same prices as syncExport through adds, price moves, removals and a reload', async () => {
+    const s = buildShards();
+    const later = shard('https://r2.test/f2', [
+      { id: L2, itemId: ITEM_A, name: 'Knife', phase: null, price: '7.77', instant: false },
+    ]);
+    const f = fakeFetch({ [later.link.url]: later.body });
+    const both = ((url: string) => (url === later.link.url ? f(url) : s.fetch(url))) as typeof fetch;
+    const sdk = new Skinshark({ apiKey: API_KEY, retries: false });
+    const opts = { fetch: both, WebSocket: Ctor, reconnect: fast, retry: fast };
+
+    const seen: [string, number][][] = [];
+    for (const kind of ['full', 'prices'] as const) {
+      FakeSocket.instances = [];
+      nock(BASE)
+        .get('/market/export').reply(200, { requestId: 'e1', success: true, data: exportOf('100', 5, s.files) })
+        .get('/market/export').reply(200, { requestId: 'e2', success: true, data: exportOf('200', 9, [later.link]) });
+      mintTokens(2);
+      let readies = 0;
+      let frames = 0;
+      const handlers = { onReady: () => readies++, onFrame: () => frames++ };
+      const full = kind === 'full' ? sdk.market.syncExport(handlers, opts) : null;
+      const lean = kind === 'prices' ? sdk.market.syncPrices(handlers, opts) : null;
+      const book = (full ?? lean)!;
+      const steps: [string, number][][] = [];
+      const note = () =>
+        steps.push(
+          (full
+            ? [...full.listings.values()].map((l): [string, number] => [l.id, l.priceCents])
+            : [...lean!.prices]
+          ).sort((a, b) => a[0].localeCompare(b[0])),
+        );
+
+      await book.ready;
+      note();
+      const first = await nextSocket(1);
+      first.hello();
+      first.msgpack(
+        frame('100', 6, {
+          adds: [[Buffer.from(L1.replace(/-/g, ''), 'hex'), Buffer.from(ITEM_B, 'hex'), null, 777, false, null]],
+          prices: [[L2, ITEM_A, 1000, true], ['not-held', ITEM_A, 5, true]],
+          removes: [[L3, ITEM_B]],
+        }),
+      );
+      note();
+      expect(book.position).toEqual({ epoch: '100', seq: 6 });
+      first.msgpack({ type: 'resync', epoch: '200', seq: 1 });
+      await nextSocket(2);
+      note();
+      expect([readies, frames]).toEqual([2, 1]);
+      book.close();
+      seen.push(...steps);
+    }
+
+    expect(seen.slice(3)).toEqual(seen.slice(0, 3));
+    expect(seen.slice(0, 3)).toEqual([
+      [[L1, 10025], [L2, 990], [L3, 300]],
+      [[L1, 777], [L2, 1000]],
+      [[L2, 777]],
+    ]);
+  });
+});
+
 describe('market.syncExport', () => {
   it('loads, follows the stream from the build, and reloads on resync after EXPORT_NOT_READY', async () => {
     const s = buildShards();

@@ -73,20 +73,30 @@ export interface WireBookFrame {
   tops: [WireId, string | null, WirePrice | null, WirePrice | null, number, number][];
 }
 
-const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+const HEX = Buffer.from('0123456789abcdef', 'latin1');
+const DASH = 45;
+const uuidChars = Buffer.alloc(36);
 
 function hexOf(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i++) s += HEX[bytes[i] as number];
-  return s;
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('hex');
+}
+
+// Read from one buffer: an id joined from pieces keeps every piece in memory while a book holds it.
+function uuidOf(bytes: Uint8Array): string {
+  let o = 0;
+  for (let i = 0; i < 16; i++) {
+    if (i === 4 || i === 6 || i === 8 || i === 10) uuidChars[o++] = DASH;
+    const b = bytes[i] as number;
+    uuidChars[o++] = HEX[b >> 4] as number;
+    uuidChars[o++] = HEX[b & 15] as number;
+  }
+  return uuidChars.toString('latin1');
 }
 
 /** A msgpack listing id is its 16 UUID bytes; anything else is already the id. */
 export function listingIdOf(v: WireId): string {
   if (typeof v === 'string') return v;
-  const h = hexOf(v);
-  if (v.length !== 16) return h;
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  return v.length === 16 ? uuidOf(v) : hexOf(v);
 }
 
 /** A msgpack item id is its 8 raw bytes; a string one is kept as sent. */
@@ -192,6 +202,13 @@ export function applyBookFrame(listings: Map<string, BookListing>, frame: BookFr
     l.instant = p.instant;
   }
   for (const r of frame.removes) listings.delete(r.id);
+}
+
+/** `applyBookFrame` for a book that keeps only each listing's price in cents. */
+export function applyPriceFrame(prices: Map<string, number>, frame: BookFrame): void {
+  for (const a of frame.adds) prices.set(a.id, a.priceCents);
+  for (const p of frame.prices) if (prices.has(p.id)) prices.set(p.id, p.priceCents);
+  for (const r of frame.removes) prices.delete(r.id);
 }
 
 /** Calls `onLine` for every non-empty line of a byte stream, split on `\n`. */

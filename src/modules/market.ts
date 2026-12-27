@@ -10,7 +10,10 @@ import {
   type SyncBookHandlers,
   type SyncBookOptions,
   type SyncedBook,
+  type SyncedPrices,
+  type SyncPricesHandlers,
   syncBook,
+  syncPrices,
 } from './book.js';
 import {
   poolAccess,
@@ -173,6 +176,11 @@ export class MarketModule {
   /** A self-maintaining copy of the market: export + load + stream, reloading on every resync. */
   syncExport(handlers: SyncBookHandlers = {}, opts?: SyncBookOptions): SyncedBook {
     return syncBook(this.http, handlers, opts);
+  }
+
+  /** `syncExport` for prices alone: `Map<listingId, cents>`, a fraction of the memory. */
+  syncPrices(handlers: SyncPricesHandlers = {}, opts?: SyncBookOptions): SyncedPrices {
+    return syncPrices(this.http, handlers, opts);
   }
 
   /**

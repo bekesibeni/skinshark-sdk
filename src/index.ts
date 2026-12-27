@@ -25,6 +25,8 @@ export type {
   SyncBookHandlers,
   SyncBookOptions,
   SyncedBook,
+  SyncedPrices,
+  SyncPricesHandlers,
 } from './modules/book.js';
 export { applyBookFrame, decodeBookFrame } from './modules/bookCodec.js';
 export type {
