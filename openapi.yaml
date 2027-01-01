@@ -1552,7 +1552,7 @@ components:
             `OFFER_NOT_ACCEPTED` on a `declined` sell or a `canceled` one (the seller did not accept within 30 minutes).
         errorDetail:
           type: string
-          description: 'Raw marketplace reason for debugging (e.g. "market:ITEM_SOLD item already sold"). Not stable — do not branch on it.'
+          description: 'What `error` means, in one fixed English sentence (e.g. "The listing was sold or is no longer available."). Branch on `error`, not on this text.'
         minPrice:
           type: number
           description: |

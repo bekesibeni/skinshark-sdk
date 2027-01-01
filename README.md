@@ -526,9 +526,8 @@ On a `failed` or `declined` item, `error` is one of `LISTING_UNAVAILABLE`, `PRIC
 `TRADE_URL_INVALID`, `STEAM_ACCOUNT_RESTRICTED`, `MARKET_UNAVAILABLE`,
 `PURCHASE_FAILED`, `NO_LISTING_AT_PRICE`, `BUYER_TRADE_RESTRICTED`,
 `OFFER_NOT_ACCEPTED` (the buyer declined or ignored the Steam offer),
-`SELLER_FAILED` (bought, but the seller never delivered — buy again). The optional
-`errorDetail` carries the raw reason for debugging, with no market named — treat it as
-opaque, don't branch on it.
+`SELLER_FAILED` (bought, but the seller never delivered — buy again). `errorDetail`
+says what the code means in one fixed English sentence; branch on `error`, not on the text.
 
 ## Cancelling
 

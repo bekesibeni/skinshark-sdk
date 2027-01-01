@@ -793,7 +793,7 @@ export interface TradeItem {
   offerId?: string;
   /** Set when `status` is `failed` or `declined` — one of the stable TradeFailureCode values. */
   error?: TradeFailureCode;
-  /** Raw reason for debugging, with no market named (e.g. "market:ITEM_SOLD item already sold"). Not stable — don't switch on it. */
+  /** What `error` means, in one fixed English sentence. Switch on `error`, not on this text. */
   errorDetail?: string;
   /**
    * Quick buys only. On a `failed` item whose book moved above your `maxPrice` before it filled: the
